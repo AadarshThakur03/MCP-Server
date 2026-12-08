@@ -1,13 +1,16 @@
+require('dotenv').config();
 const express = require('express');
 const path = require('path');
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/streamableHttp.js');
+const jwt = require('jsonwebtoken');
 const z = require('zod');
 const cors=require("cors");
 
 const app = express();
 app.use(express.json());
-app.use(cors())
+// Browser-based clients (e.g. MCP Inspector) must be able to read WWW-Authenticate on a 401
+app.use(cors({ exposedHeaders: ['WWW-Authenticate', 'Mcp-Session-Id'] }))
 
 // Serve static UI assets from /public
 app.use(express.static(path.join(__dirname, 'public')));
@@ -16,8 +19,15 @@ const PORT = process.env.MCP_PORT || 3001;
 const API_BASE = process.env.API_BASE_URL || 'http://localhost:3002';
 const VALID_CATEGORIES = ['tech', 'finance', 'lifestyle'];
 
+// --- OAuth: two versions of the same flow, pick one ---
+//   npm start             -> auth-sdk.js    (MCP SDK helpers, Auth0 does /register)
+//   npm run start:manual  -> auth-manual.js (every endpoint written by hand)
+const AUTH_MODE = process.argv.includes('--manual') || process.env.AUTH_MODE === 'manual' ? 'manual' : 'sdk';
+const { setupAuth } = require(AUTH_MODE === 'manual' ? './auth-manual' : './auth-sdk');
+const JWT_SECRET = process.env.JWT_SECRET || 'mcp-demo-secret'; // must match the backend's secret
+
 // --- API client: call Posts API and return parsed JSON or throw with message ---
-// authHeader is the "Authorization" header the MCP client sent us; we forward it to the API
+// authHeader is the "Authorization" header we send to the Posts API
 async function api(method, path, body, authHeader) {
   const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
   const opts = { method, headers: { 'Content-Type': 'application/json' } };
@@ -58,10 +68,16 @@ function validateCommentInput(args) {
   return null;
 }
 
+// The Auth0 token was issued for THIS MCP server, so we don't forward it to the backend.
+// Instead we create a short-lived backend token for the same user.
+function createBackendToken(authInfo) {
+  return jwt.sign({ username: authInfo.extra.sub }, JWT_SECRET, { expiresIn: '5m' });
+}
+
 // --- Build MCP server with tools (stateless: create per request) ---
-function createMcpServer(authHeader) {
-  // Every tool calls the API with the same token the MCP client sent
-  const callApi = (method, path, body) => api(method, path, body, authHeader);
+function createMcpServer(authInfo) {
+  // Every tool calls the API with a backend token for the logged-in user
+  const callApi = (method, path, body) => api(method, path, body, `Bearer ${createBackendToken(authInfo)}`);
 
   const server = new McpServer({
     name: 'posts-api-mcp',
@@ -214,9 +230,10 @@ After each tool call, report the result briefly. Complete all four steps in orde
   return server;
 }
 
-// --- /mcp: no auth, streamable HTTP ---
-app.post('/mcp', async (req, res) => {
-  const server = createMcpServer(req.headers.authorization);
+// --- /mcp handler (only reached after requireBearerAuth has verified the token) ---
+async function handleMcpRequest(req, res) {
+  // req.auth is set by requireBearerAuth with the verified token info
+  const server = createMcpServer(req.auth);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   try {
     await server.connect(transport);
@@ -236,7 +253,7 @@ app.post('/mcp', async (req, res) => {
       server.close().catch(() => {});
     });
   }
-});
+}
 
 app.get('/mcp', (req, res) => {
   res.status(405).json({
@@ -246,8 +263,19 @@ app.get('/mcp', (req, res) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`MCP server (streamable HTTP) listening on port ${PORT}, endpoint POST /mcp (no auth)`);
-  console.log(`API base: ${API_BASE}`);
+async function start() {
+  // Adds the well-known endpoints and returns the middleware that protects /mcp
+  const requireAuth = await setupAuth(app);
+  app.post('/mcp', requireAuth, handleMcpRequest);
+
+  app.listen(PORT, () => {
+    console.log(`MCP server (streamable HTTP) listening on port ${PORT}, endpoint POST /mcp (OAuth via Auth0)`);
+    console.log(`API base: ${API_BASE}`);
+  });
+}
+
+start().catch((err) => {
+  console.error('Failed to start:', err.message);
+  process.exit(1);
 });
  
