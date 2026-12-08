@@ -2,7 +2,7 @@
 
 Node.js Express API for **Posts** and **Comments**, backed by MongoDB (Mongoose). All responses are JSON.
 
-There is also an **MCP server** in the `mcp-server/` folder that exposes this API as MCP tools over **Streamable HTTP** at `POST /mcp` (no auth). See `mcp-server/README.md` for setup and tool list.
+There is also an **MCP server** in the `mcp-server/` folder that exposes this API as MCP tools over **Streamable HTTP** at `POST /mcp`, protected with **OAuth 2.1 (Auth0)**. See `mcp-server/README.md` for Auth0 setup, which auth version to use, and the tool list.
 
 ## Project structure
 
@@ -58,7 +58,9 @@ The MCP server lives in the `mcp-server/` folder and wraps this backend.
    ```bash
    cd mcp-server
    npm install        # first time only
-   npm start
+   cp .env.example .env   # then fill in your Auth0 values (see mcp-server/README.md)
+   npm start              # SDK auth version (recommended)
+   # or: npm run start:manual   # hand-written auth version, for learning
    ```
 
    By default:

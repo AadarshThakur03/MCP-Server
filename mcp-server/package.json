@@ -6,12 +6,16 @@
     "node": ">=18"
   },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "start:manual": "node server.js --manual"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.26.0",
     "cors": "^2.8.6",
+    "dotenv": "^18.0.4",
     "express": "^4.21.0",
+    "jose": "^6.2.12",
+    "jsonwebtoken": "^9.0.3",
     "zod": "^3.23.0"
   }
 }
